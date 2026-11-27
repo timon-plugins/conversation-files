@@ -1,0 +1,35 @@
+{
+  "name": "timon-plugin-conversation-files",
+  "version": "0.1.0",
+  "description": "List, open and download the files that only exist inside a Timon conversation.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js"
+  },
+  "files": [
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "timon": {
+    "id": "conversation-files",
+    "apiVersion": 15,
+    "kind": ["widget"],
+    "label": "Conversation files",
+    "description": "The files an agent showed in a conversation: list, open, download.",
+    "permissions": ["ui-documents:read", "missions:read", "events:subscribe", "realtime:publish"],
+    "client": {
+      "slots": ["cockpit.widget", "chat.message.action"]
+    }
+  }
+}
