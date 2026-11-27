@@ -2,7 +2,14 @@
   "widget": {
     "title": "Recent files",
     "description": "Files your agents showed in their conversations.",
-    "soon": "The list of recent files arrives in the next version."
+    "refresh": "Refresh",
+    "search": "Search the files",
+    "searchPlaceholder": "Search…",
+    "loading": "Loading…",
+    "empty": "No files in your recent conversations.",
+    "noMatch": "No file matches “{query}”.",
+    "untitled": "Untitled conversation",
+    "openConversation": "Open the conversation “{title}”"
   },
   "chat": {
     "files": "Files ({count})"

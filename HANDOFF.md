@@ -80,7 +80,8 @@ installé (`/Applications/Timon.app/Contents/Resources/orchestrator/dist/…`) e
 | Widget | `kind: "widget"`, slot `cockpit.widget`, `frame: 'none'` + `Tile`, `handle` (API 17, `poignee` avant) | — | /plugins/widget |
 | Heure relative | `formatRelativeTime` de `@timon/ui` | 15 | /plugins/ui-kit |
 | Traductions | `createTranslator({ en, fr })`, fichiers inlinés par le build | 15 (ICU) | /plugins/ui-kit |
-| Skill (phase C) | `skills:write` (**sensible**) → `ctx.skills.put(id, md)` ; l'attacher reste un geste de l'utilisateur | 10 | /plugins/agents |
+| Skill (phase C) | `skills:write` (**sensible**) → `ctx.skills.put(id, md)` ; l'attacher reste un geste de l'utilisateur. **Non utilisé** (D21) : texte dans le README, `timon skill put` / `timon skill attach` à la main | 10 | /plugins/agents |
+| Lien vers une conversation (phase C) | `ctx.navigate('/chat?mission=<id>')` (comme `targetPath` de mission-tags) ; aucune permission | — | ClientContext |
 
 Manifeste actuel (depuis la phase B) : `apiVersion: 15` (le plus bas qui couvre `chat.message.action` et
 `useChatMessage`), `kind: ["widget", "island"]`, `client.slots: ["cockpit.widget", "chat.message.action",
@@ -192,6 +193,7 @@ les réglages du widget côté navigateur).
 | --- | --- | --- |
 | `GET /documents` | `?mission=<id>&limit=n` (1–50, défaut 50) | `{ documents: [{ id, title, status, expired, origin: { kind, id }, created_at, updated_at, name, ext }] }`, du plus récent au plus ancien |
 | `GET /documents/:id` (phase B) | `id` = UUID (casse indifférente) | `{ document: { …même ligne…, mission_id, mission_title } }` ; 404 id non UUID (Timon n'est pas appelé), inconnu ou d'un autre compte |
+| `GET /recent` (phase C) | `?limit=n` (1–500, défaut 200) | `{ documents: [{ …même ligne…, mission_id, mission_title }] }`, du plus récent au plus ancien, toutes missions de l'appelant (D8, D22) |
 
 - `updated_at` = `resolvedAt` si répondu ou fermé, sinon `createdAt` (ms).
 - `expired` (D7, D14) : `status === 'pending'`, origine `agent`, et mission dont le `status` est connu et
@@ -200,7 +202,7 @@ les réglages du widget côté navigateur).
 - 401 sans compte (`unauthenticated`) ; 400 mission absente ou mal formée, `limit` invalide
   (`invalid_request`) ; 404 mission invisible ou inconnue (`not_found`) ; 503 documents désactivés
   (`module_disabled`) ; 500 générique, journalisé. Corps d'erreur `{ error: <phrase anglaise>, code }`.
-- Phase C ajoute `GET /recent` (§ 10).
+- `GET /recent` : 401, 400 (`limit`), 503 comme les autres ; pas de 404 (aucune mission demandée).
 
 ## 7. Convention de titre et nom de fichier (fonctions pures, `src/logic.js`)
 
@@ -301,7 +303,7 @@ Opus ».
 10. **Recette** à ajouter : RB1… (bouton, popover, îlot, téléchargement `.md` et `.html`, compteur qui monte
     quand l'agent montre un nouveau document, thème sombre, clavier, vue étroite → repli fenêtre).
 
-## 10. Phase C — widget « Fichiers récents », skill, README, recette (à exécuter)
+## 10. Phase C — widget « Fichiers récents », skill, README, recette (faite le 2026-11-27, voir Progression et D21–D27)
 
 Modèle : Sonnet.
 
@@ -380,6 +382,44 @@ Modèle : Sonnet.
     bootstrap sur une vraie réponse de Timon, retour `false` d'`openInIsland` en vue étroite. Tout est dans
     la recette RB. `timon plugin check` toujours non lancé (§ 4.7).
   - Reste : phase C.
+- **Phase C (faite, 2026-11-27, branche `timon/task/bc2b6ca4-…`, commit `c7d8b06` (code) + le commit de
+  doc qui porte ce texte, non signés : GPG indisponible dans le bac à sable, `-c commit.gpgsign=false`)** :
+  - Manifeste inchangé : API 15, `kind: ["widget", "island"]`, mêmes trois slots, **mêmes quatre permissions**
+    (aucune sensible : pas de `skills:write`, D21).
+  - Route `GET /recent?limit=n` (1–500, défaut 200) dans `lib/routes.js` : un `ctx.ui.documents.list({ limit })`,
+    lignes de `/documents` + `mission_id`, `mission_title`, du plus récent au plus ancien ; la mission n'est
+    relue que si elle porte un document `pending` d'un agent (D22).
+  - `src/logic.js` : `foldText` (casse, accents, blancs), `filterDocuments` (nom ou titre), `groupByMission`
+    (mission au document le plus récent d'abord), `conversationPath`.
+  - `src/client.js` : widget `RecentFilesWidget` (`Tile` sans cadre ; en-tête : bouton Rafraîchir + `handle`
+    / `poignee` ; recherche `Input` du kit, Échap vide ; groupes `section` par mission, titre-bouton →
+    `ctx.navigate('/chat?mission=…')`, puis les **mêmes `DocumentRow`** que le popover ; « Chargement… »,
+    « Aucun fichier dans vos conversations récentes. », « Aucun fichier ne correspond à « … ». »,
+    « Indisponible » en gardant la liste ; rechargement sur `documents.changed`, une fois par rafale,
+    toutes missions confondues). Refactor de la phase B : `useDocumentActions` (îlot à droite, repli fenêtre
+    au tick suivant, téléchargement, message d'échec) et `DocumentWindow` (le `Dialog`) partagés par le
+    bouton et le widget (D24). Aucun `useWidgetCount` (D23).
+  - Locales : `widget.*` complétées en/fr, `widget.soon` retirée.
+  - README complet (ce que fait le plugin, convention de titre, **texte de la skill
+    `conversation-files-naming` à coller** avec les commandes, permissions et raisons, superadmin, limites,
+    routes, installation, développement).
+  - Tests : **120/120 verts** (`npm test`) : `test/recent-route.test.mjs` (forme, isolation A/B, une mission
+    lue seulement pour un `pending` d'agent, statut illisible → non expiré + journalisé, 401 sans appel à
+    Timon, `limit` 1–500 / 400, 503), `test/recent-logic.test.mjs`, `test/widget-ui.test.mjs` (src et lib :
+    groupes et ordre, une seule requête, en-tête avec `handle` et Rafraîchir, lien vers la conversation,
+    recherche nom/titre sans casse ni accents, Échap, îlot à droite, repli fenêtre avec iframe
+    `allow-scripts allow-forms` sur `uiDocumentUrl`, aucun portail sous un popover, téléchargement par le
+    téléchargeur partagé sans HTML dans l'arbre, états vide/chargement/indisponible, rechargement en direct
+    anti-rebondi, aucune largeur fixe > 240 px et noms en ellipsis), `test/readme.test.mjs` (la skill du
+    README est un SKILL.md valide dont les exemples donnent bien `supertest.md`, `report.html`,
+    `orders.csv.html` ; chaque permission expliquée ; superadmin et limites présents) ; tests des phases A et
+    B toujours verts (le widget de chargement remplace le provisoire dans `client-load.test.mjs`).
+  - **Non fait** : `sh scripts/dev-install.sh check` refusé par le bac à sable de la mission (comme en A et
+    B, § 4.7) ; règles de `preship-check` réappliquées à la main aux fichiers livrés (aucun chemin
+    `/Users/…`, email, `localhost:<port>`, `127.0.0.1`, AGENTS/CLAUDE.md, fuseau ou locale en dur). Aucun
+    rendu dans un vrai navigateur : tout est dans la recette RC. `timon notify report` envoyé en fin de
+    phase.
+  - Reste : la recette (RA, RB, RC) par l'utilisateur, puis l'issue upstream `useChatMission()` (D1).
 
 ## Journal des décisions
 
@@ -441,6 +481,34 @@ Modèle : Sonnet.
   par le DOM : `Blob` → `URL.createObjectURL` → `<a download>` caché, retiré aussitôt.
 - **D20 — 2026-11-27, phase B — l'îlot ne recharge pas l'iframe sur `documents.changed`.** Il relit la
   ligne (statut, badge) ; le HTML d'un document ne change pas après sa création.
+- **D21 — 2026-11-27, phase C — pas de `skills:write` ; la skill est dans le README (D9 confirmé).** Raison :
+  une permission sensible (écrire une skill visible par tous les agents) pour un texte de convention que
+  l'utilisateur colle une fois ; l'attacher resterait de toute façon son geste ; un plugin qui réécrit une
+  skill à chaque chargement écraserait ses retouches. Le README donne le `SKILL.md` complet et
+  `timon skill put conversation-files-naming --file SKILL.md` + `timon skill attach … --scope global`
+  (ou la page Capabilities). Un test vérifie que les exemples de la skill donnent bien les noms annoncés.
+- **D22 — 2026-11-27, phase C — `/recent` ne relit que les missions qui comptent pour `expired`.** Le statut
+  d'une mission ne change la ligne que pour un document `pending` d'un agent (D14) : seules ces missions
+  sont lues (`ctx.missions.get`, en parallèle) ; les autres n'ont besoin de rien (`mission_title` vient du
+  document). Une lecture qui échoue → pas « expiré », erreur journalisée, la route répond quand même.
+  Défaut 200 (assez pour quelques dizaines de conversations), plafond 500 = celui de Timon.
+- **D23 — 2026-11-27, phase C — API 15 gardée, sans `useWidgetCount`** (API 19). Le compteur d'onglet ne
+  vaut pas de couper les Timon 15–18 ; à reprendre si l'API minimale monte un jour.
+- **D24 — 2026-11-27, phase C — un seul chemin d'ouverture et de téléchargement.** `useDocumentActions`
+  (îlot `edge: 'right'`, repli `DocumentWindow` au tick suivant, téléchargeur `createDownloader`, message
+  d'échec) et `DocumentRow` servent le popover et le widget. Le widget n'a pas de popover : la fenêtre s'y
+  rend dans la `Tile`, jamais sous un `AnchoredPopover`.
+- **D25 — 2026-11-27, phase C — rechargement du widget.** `documents.changed` → un anti-rebond **global**
+  (150 ms) : une rafale sur plusieurs missions = un seul `GET /recent`. La recherche filtre côté navigateur
+  (aucune requête). Une réponse tardive d'un ancien chargement est ignorée (compteur). Un échec garde la
+  liste précédente sous « Indisponible ».
+- **D26 — 2026-11-27, phase C — recherche et lien.** Champ visible dès qu'il y a un fichier ; Échap le vide
+  et n'est retenu (preventDefault) que s'il y avait du texte, sinon il reste à Timon (fermer un îlot…).
+  Titre de mission absent → « Conversation sans titre ». Le titre d'un groupe est un bouton qui mène à
+  `/chat?mission=<id>` par `ctx.navigate`, comme mission-tags.
+- **D27 — 2026-11-27, phase C — 240 px.** Aucune largeur fixe au-delà de 240 px hors de la fenêtre ;
+  noms de fichier et titres de mission en ellipsis (`minWidth: 0`) ; champ de recherche `minWidth: 0`.
+  Vérifié par un test sur l'arbre rendu ; l'aspect réel reste à voir en recette (RC4).
 
 ## Cahier de recette
 
@@ -481,8 +549,7 @@ bootstrap ; le client se charge et rend ses deux emplacements ; le script de dev
   `http://127.0.0.1:3220/api/plugins/conversation-files/documents?mission=<id de la mission>` (l'id est dans
   l'URL du chat, `?mission=…`) → JSON `{ documents: [...] }` avec `name: "supertest.md"`, `ext: "md"` et
   `name: "rapport.html"`. Un id inventé → 404.
-- **RA5. Widget.** Cockpit → ajouter la carte « Fichiers récents » → elle dit que la liste arrive dans la
-  prochaine version. Interface en français : textes en français.
+- **RA5. Widget.** Remplacé par RC2–RC12 (le widget provisoire n'existe plus depuis la phase C).
 
 ### Phase B — ce que les tests automatiques prouvent déjà (pas à refaire à la main)
 `GET /documents/:id` (forme, casse de l'id, 404 autre compte / inconnu / malformé, 401, 503) ; `expired`
@@ -553,6 +620,79 @@ Prérequis communs ci-dessus (instance de dev lancée, conversation avec `supert
   (facultatif : supprimer une conversation qui a un îlot ouvert, recharger la page).
 - **RB13. Langue.** Interface en anglais : « Files (2) », « Conversation files », « Download supertest.md »,
   « pending / answered / expired / closed », « This document is no longer kept. ».
+
+### Phase C — ce que les tests automatiques prouvent déjà (pas à refaire à la main)
+`GET /recent` (forme, tri, un seul appel à Timon, `mission_id` / `mission_title`, un compte ne voit jamais les
+documents d'un autre, `expired` sans relire les missions inutiles, statut illisible → non expiré, 401, 400,
+plafond 500, 503) ; regroupement par mission (mission au fichier le plus récent d'abord, fichiers du plus récent
+au plus ancien) ; recherche par nom et titre sans casse ni accents, Échap ; lien vers `/chat?mission=<id>` ;
+ouverture en îlot à droite et repli fenêtre avec l'iframe `allow-scripts allow-forms` ; téléchargement par le
+même code que le popover ; états vide / chargement / indisponible ; un rechargement par rafale de changements ;
+aucune largeur fixe au-delà de 240 px ; la skill du README est un `SKILL.md` dont les exemples donnent les noms
+annoncés ; permissions inchangées (aucune sensible). Ce que les doublures ne savent pas dire : le rendu réel
+dans le cockpit et la colonne du chat, le comportement de `navigate`, la vue superadmin.
+
+### Phase C — à vérifier à la main
+Prérequis communs ci-dessus (instance de dev lancée, conversation avec `supertest.md — plan de test` et
+`rapport — synthèse`). En plus, une **seconde conversation** (autre mission, titre différent) où l'agent a
+montré `donnees.csv — export` : demander à un agent, dans un nouveau chat, « Montre-moi avec ui_render un
+document titré `donnees.csv — export` contenant un tableau et la source dans `<script type="text/csv"
+id="source">` ».
+- **RC1. Mettre à jour le plugin.** Après le merge, depuis `~/Workspace/timon-plugins/conversation-files` :
+  `export PATH="$HOME/.asdf/shims:$PATH"` puis `sh scripts/dev-install.sh`.
+  1. La feuille d'installation liste les **mêmes quatre permissions** (`ui-documents:read`, `missions:read`,
+     `events:subscribe`, `realtime:publish`), **aucune sensible**, et **pas** `skills:write`. (Plugin déjà
+     installé : Ctrl-C sur l'instance de dev, `dev-instance.sh start`, recharger la page.)
+  2. `sh scripts/dev-install.sh check` → seulement `unsigned` (et `npm-missing` si npm manque), « 0 error(s) ».
+     **Jamais lancé par une mission jusqu'ici** (§ 4.7) : c'est la première vraie exécution.
+- **RC2. Ajouter le widget.** Cockpit (http://127.0.0.1:3220) → ajouter un widget → « Fichiers récents »
+  (description « Les fichiers que vos agents ont montrés dans leurs conversations. »).
+  1. La carte s'affiche sans cadre, titre « Fichiers récents » ; à droite de l'en-tête, une flèche circulaire
+     (infobulle « Rafraîchir ») puis la poignée de Timon.
+  2. Dessous : un champ « Chercher… », puis **deux groupes** : en premier la conversation au fichier le plus
+     récent (celle de `donnees.csv` si elle a été faite en dernier), puis l'autre ; chaque groupe = son titre
+     en petites capitales grises, puis ses fichiers (icône, nom, « il y a N min », badge s'il y a lieu,
+     flèche Télécharger), du plus récent au plus ancien.
+- **RC3. Navigation et ouverture.**
+  1. Cliquer le titre d'un groupe → Timon ouvre cette conversation (URL `/chat?mission=…`) ; infobulle du
+     titre : « Ouvrir la conversation « … » ».
+  2. Revenir au cockpit, cliquer `supertest.md` → un îlot s'ouvre à droite, onglet « supertest.md », même
+     en-tête et même aperçu qu'en RB4 ; recliquer → le même onglet est réactivé.
+  3. Flèche de `donnees.csv` → un fichier **`donnees.csv`** contenant le CSV brut (pas de HTML) ; flèche de
+     `rapport.html` → `rapport.html` sans le bootstrap de Timon (comme RB6).
+- **RC4. 240 px.** Glisser le widget dans la colonne étroite à côté du chat (ou réduire son îlot au plus
+  étroit) : rien ne déborde à l'horizontale, pas de barre de défilement horizontale ; les noms longs et les
+  titres de mission longs finissent par « … » ; badge et flèche restent visibles. Avec beaucoup de fichiers,
+  seule la liste défile (le champ de recherche reste en haut).
+- **RC5. Recherche.** Taper `SUPER` → seul `supertest.md` reste (et son groupe) ; taper `synthese` (sans
+  accent) → `rapport.html` reste (titre « rapport — synthèse ») ; taper `zzz` → « Aucun fichier ne
+  correspond à « zzz ». » ; Échap → le champ se vide et tout revient. Aucune requête réseau pendant la
+  frappe (onglet Réseau : pas de `recent` à chaque touche).
+- **RC6. En direct.** Cockpit ouvert dans un onglet, chat dans un autre : demander à l'agent un nouveau
+  document `nouveau.md — test direct` → en moins d'une seconde, sans recharger, sa conversation passe en tête
+  du widget avec `nouveau.md` en premier. Répondre à un formulaire (RB8) → son badge passe à « répondu » dans
+  le widget aussi. Le bouton Rafraîchir relance la liste (une requête `recent` dans l'onglet Réseau).
+- **RC7. États.** Avec un compte sans aucun document (ou une instance neuve) : « Aucun fichier dans vos
+  conversations récentes. », sans champ de recherche. Daemon de dev arrêté (Ctrl-C) puis Rafraîchir :
+  « Indisponible » apparaît et la liste précédente reste ; relancer l'instance, Rafraîchir → le message part.
+- **RC8. Vue étroite → fenêtre.** Comme RB11, mais depuis le widget : si Timon refuse l'îlot, une fenêtre
+  s'ouvre au centre avec le document ; Échap ou la croix la ferme.
+- **RC9. Thème sombre et clavier.** Thème sombre : widget lisible (titres de groupe, badges, champ). Tab
+  depuis l'en-tête : Rafraîchir, la poignée, le champ, puis pour chaque groupe son titre, chaque ligne et sa
+  flèche ; Entrée sur un titre → la conversation ; sur une ligne → l'îlot ; sur une flèche → le fichier.
+- **RC10. Isolation, superadmin.** Avec un second compte sur l'instance de dev (s'il existe ; sinon passer) :
+  ses fichiers n'apparaissent jamais dans votre widget, ni les vôtres dans le sien. Si votre compte est
+  superadmin, le widget montre aussi les documents des missions des autres comptes : c'est la vue de Timon
+  (D8), dite dans le README.
+- **RC11. Skill de nommage.** Copier le bloc `SKILL.md` de la section « For your agents » du README dans un
+  fichier `SKILL.md`, puis
+  `TIMON_HOME=~/.timon-dev/mission-tags TIMON_API=http://127.0.0.1:3210 timon skill put conversation-files-naming --file SKILL.md`
+  et `… timon skill attach conversation-files-naming --scope agent --target <un agent de dev>`. Dans un
+  nouveau chat avec cet agent : « Montre-moi un plan de test en markdown avec ui_render » → le titre suit
+  `nom.md — description` et la flèche télécharge un `.md` brut.
+- **RC12. README et langue.** Le README rendu (GitHub ou un aperçu markdown) se lit d'un bout à l'autre ;
+  interface en anglais : « Recent files », « Refresh », « Search… », « No files in your recent
+  conversations. », « Open the conversation “…” ».
 
 ## Brief d'une tâche de phase
 

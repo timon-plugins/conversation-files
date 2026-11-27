@@ -2,9 +2,11 @@
 // inlines the helpers and locale files into lib/client.js, the only file Timon
 // serves. React and @timon/* come from the platform: never bundle them.
 //
-// Phase B: the "Files (N)" button under the agent's messages opens the list of
-// the mission's documents; a row opens the document in an island (a window when
-// no island can open), the arrow downloads its source. The widget is phase C.
+// The "Files (N)" button under the agent's messages opens the list of the
+// mission's documents (phase B); the "Recent files" cockpit widget lists the
+// documents of the latest missions, grouped by mission (phase C). In both, a
+// row opens the document in an island (a window when no island can open) and
+// the arrow downloads its source: one row, one opener, one downloader for both.
 // Look: kit components, theme tokens in inline styles, no Tailwind class.
 //
 // Security (HANDOFF D4): a document is only ever shown by an iframe sandboxed
@@ -17,6 +19,7 @@
 import React from 'react'
 import {
   Tile,
+  Input,
   MessageActionButton,
   AnchoredPopover,
   Dialog,
@@ -30,7 +33,7 @@ import {
   formatRelativeTime,
   createTranslator,
 } from '@timon/ui'
-import { sortDocuments, downloadOf, parseDocumentParams, statusKey, iconKindOf } from './logic.js'
+import { sortDocuments, downloadOf, parseDocumentParams, statusKey, iconKindOf, filterDocuments, groupByMission, conversationPath } from './logic.js'
 import en from '../locales/en.json' with { type: 'json' }
 import fr from '../locales/fr.json' with { type: 'json' }
 
@@ -70,6 +73,7 @@ function fileIcon(size, kind = 'file') {
 }
 
 const downloadIcon = (size) => svg(size, ['M12 15V3', 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'm7 10 5 5 5-5'])
+const refreshIcon = (size) => svg(size, ['M21 12a9 9 0 1 1-3-6.7L21 8', 'M21 3v5h-5'])
 
 // ---------------------------------------------------------------- styles
 
@@ -92,6 +96,16 @@ const S = {
   header: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderBottom: '1px solid hsl(var(--border))', fontSize: 13, flex: 'none' },
   title: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 },
   frame: { border: 0, width: '100%', flex: 1, minHeight: 0, display: 'block', background: 'hsl(var(--background))' },
+  // The widget: one column that holds in 240 px (every line can shrink, names ellipsize).
+  widget: { display: 'flex', flexDirection: 'column', gap: 6, height: '100%', minHeight: 0, minWidth: 0, padding: '0 6px 6px' },
+  search: { height: 28, fontSize: 12, padding: '0 8px', width: '100%', minWidth: 0, boxSizing: 'border-box' },
+  groups: { display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0, overflowY: 'auto', margin: '0 -4px' },
+  group: { display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 },
+  mission: {
+    display: 'block', width: '100%', minWidth: 0, padding: '2px 6px', border: 0, borderRadius: 4, background: 'transparent',
+    color: MUTED, font: 'inherit', fontSize: 11, fontWeight: 600, textAlign: 'left', cursor: 'pointer',
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  },
 }
 
 const BADGE_TONE = {
@@ -344,15 +358,65 @@ export function apply(ctx) {
     return h(DocumentView, { id, onName: (name) => setTitle?.(name) })
   }
 
+  /** The window fallback of the island: the same view, in a kit Dialog. */
+  function DocumentWindow({ row, onClose }) {
+    return h(
+      Dialog,
+      { open: Boolean(row), onOpenChange: (next) => !next && onClose() },
+      row
+        ? h(
+            DialogContent,
+            { style: { width: 'min(960px, 94vw)', maxWidth: 'min(960px, 94vw)', height: 'min(80vh, 900px)', display: 'flex', flexDirection: 'column', gap: 8, padding: 12 } },
+            h(DialogHeader, null, h(DialogTitle, { style: { fontSize: 14, paddingRight: 24, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.name)),
+            h('div', { style: { flex: 1, minHeight: 0, display: 'flex' } }, h(DocumentView, { id: row.id, showName: false })),
+          )
+        : null,
+    )
+  }
+
+  /**
+   * Opening and saving a document, shared by the button's popover and the
+   * widget. `open` tries an island on the right; when Timon cannot open one
+   * (narrow view, limits) the window opens on the next tick, so a popover that
+   * closes first is gone by then (D16). `windowElement` is drawn by the caller,
+   * never inside a popover.
+   */
+  function useDocumentActions() {
+    const [windowed, setWindowed] = React.useState(null)
+    const [failed, setFailed] = React.useState(null)
+    function open(row) {
+      let opened = false
+      try {
+        opened = openInIsland({ type: `${pluginId}:document`, params: { id: row.id } }, { edge: 'right' }) !== false
+      } catch {
+        opened = false
+      }
+      if (!opened) setTimeout(() => setWindowed(row), 0)
+      return opened
+    }
+    function save(row) {
+      setFailed(null)
+      download(row).catch(() => setFailed(row.name))
+    }
+    return {
+      open,
+      save,
+      failed,
+      clearFailed: () => setFailed(null),
+      windowed,
+      windowElement: h(DocumentWindow, { row: windowed, onClose: () => setWindowed(null) }),
+    }
+  }
+
   /** "Files (N)" under the agent's messages; hidden while the mission has none. */
   function FilesButton() {
     const message = useChatMessage()
     const missionId = message && message.role === 'agent' ? message.missionId : null
+    // The list is the first state: the load test seeds it.
     const [list, setList] = React.useState(() => (missionId ? docs.get(missionId) : null))
     const [error, setError] = React.useState(false)
     const [open, setOpen] = React.useState(false)
-    const [failed, setFailed] = React.useState(null)
-    const [windowed, setWindowed] = React.useState(null)
+    const actions = useDocumentActions()
     const anchor = React.useRef(null)
     React.useEffect(() => {
       if (!missionId) return undefined
@@ -366,22 +430,12 @@ export function apply(ctx) {
     }, [missionId])
 
     const hasFiles = Array.isArray(list) && list.length > 0
-    if (!missionId || (!hasFiles && !windowed)) return null
+    if (!missionId || (!hasFiles && !actions.windowed)) return null
 
     function openDocument(row) {
+      // The popover closes first; a window, if any, opens after it, never inside it.
       setOpen(false)
-      let opened = false
-      try {
-        opened = openInIsland({ type: `${pluginId}:document`, params: { id: row.id } }, { edge: 'right' }) !== false
-      } catch {
-        opened = false
-      }
-      // No island (narrow view, limits): a window, once the popover is gone, never inside it.
-      if (!opened) setTimeout(() => setWindowed(row), 0)
-    }
-    function downloadDocument(row) {
-      setFailed(null)
-      download(row).catch(() => setFailed(row.name))
+      actions.open(row)
     }
 
     return h(
@@ -398,7 +452,7 @@ export function apply(ctx) {
                 pressed: open,
                 onClick: () => {
                   if (!open) {
-                    setFailed(null)
+                    actions.clearFailed()
                     void docs.refresh(missionId)
                   }
                   setOpen((v) => !v)
@@ -412,37 +466,120 @@ export function apply(ctx) {
         ? h(
             AnchoredPopover,
             { open, onClose: () => setOpen(false), anchorRef: anchor, placement: 'below', width: 240, maxHeight: 360, label: t('files.title'), sheet: true },
-            h(FilesList, { list, error, failed, onOpen: openDocument, onDownload: downloadDocument }),
+            h(FilesList, { list, error, failed: actions.failed, onOpen: openDocument, onDownload: actions.save }),
           )
         : null,
-      h(
-        Dialog,
-        { open: Boolean(windowed), onOpenChange: (next) => !next && setWindowed(null) },
-        windowed
-          ? h(
-              DialogContent,
-              { style: { width: 'min(960px, 94vw)', maxWidth: 'min(960px, 94vw)', height: 'min(80vh, 900px)', display: 'flex', flexDirection: 'column', gap: 8, padding: 12 } },
-              h(DialogHeader, null, h(DialogTitle, { style: { fontSize: 14, paddingRight: 24, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, windowed.name)),
-              h('div', { style: { flex: 1, minHeight: 0, display: 'flex' } }, h(DocumentView, { id: windowed.id, showName: false })),
-            )
-          : null,
-      ),
+      actions.windowElement,
     )
   }
 
-  // Provisional (phase C builds the list): the widget says what is coming.
-  function RecentFilesWidget({ className, handle, poignee }) {
+  /** A search box of the kit: compact; Escape empties it (and only then is kept from the host). */
+  function SearchField({ value, onChange }) {
+    return h(Input, {
+      type: 'search',
+      value,
+      placeholder: t('widget.searchPlaceholder'),
+      'aria-label': t('widget.search'),
+      autoComplete: 'off',
+      spellCheck: false,
+      onChange: (e) => onChange(e.target.value),
+      onKeyDown: (e) => {
+        if (e.key === 'Escape' && value) {
+          e.preventDefault()
+          e.stopPropagation?.()
+          onChange('')
+        }
+      },
+      style: S.search,
+    })
+  }
+
+  /** One mission of the widget: its title (opens the conversation), then its files. */
+  function MissionGroup({ group, onOpen, onDownload, onNavigate }) {
+    const title = group.missionTitle || t('widget.untitled')
+    const label = t('widget.openConversation', { title })
     return h(
-      Tile,
-      { title: t('widget.title'), actions: handle ?? poignee, className },
-      h('p', { style: { margin: 0, padding: '8px 10px', fontSize: 12, color: MUTED } }, t('widget.soon')),
+      'section',
+      { style: S.group, 'aria-label': title },
+      h('button', { type: 'button', style: S.mission, title: label, 'aria-label': label, onClick: () => onNavigate(group.missionId) }, title),
+      h('div', { role: 'list', 'aria-label': title }, ...group.documents.map((row) => h(DocumentRow, { key: row.id, row, onOpen, onDownload }))),
     )
   }
+
+  /**
+   * "Recent files": the documents of the latest missions, grouped by mission,
+   * the mission with the newest document first. One `GET /recent` per load,
+   * reloaded on a live change (debounced) or the refresh button.
+   * `handle` from API 17, `poignee` before: the island's drag handle and menu.
+   */
+  function RecentFilesWidget({ className, handle, poignee }) {
+    const [rows, setRows] = React.useState(null) // null while the first load runs
+    const [error, setError] = React.useState(false)
+    const [query, setQuery] = React.useState('')
+    const [tick, setTick] = React.useState(0)
+    const latest = React.useRef(0)
+    const actions = useDocumentActions()
+    React.useEffect(() => {
+      const mine = ++latest.current
+      call('recent')
+        .then((body) => {
+          if (mine !== latest.current) return
+          setRows(Array.isArray(body?.documents) ? body.documents : [])
+          setError(false)
+        })
+        .catch(() => {
+          if (mine !== latest.current) return
+          setRows((cur) => cur ?? [])
+          setError(true)
+        })
+    }, [tick])
+    React.useEffect(() => {
+      const fn = () => setTick((n) => n + 1)
+      recentListeners.add(fn)
+      return () => recentListeners.delete(fn)
+    }, [])
+
+    const groups = rows ? groupByMission(filterDocuments(rows, query)) : []
+    const navigate = (missionId) => typeof ctx.navigate === 'function' && ctx.navigate(conversationPath(missionId))
+    const refreshLabel = t('widget.refresh')
+    const head = h(
+      React.Fragment,
+      null,
+      h('button', { type: 'button', style: S.icon, 'aria-label': refreshLabel, title: refreshLabel, onClick: () => setTick((n) => n + 1) }, refreshIcon(14)),
+      handle ?? poignee ?? null,
+    )
+
+    let body
+    if (rows === null) body = h('p', { role: 'status', style: S.note }, t('widget.loading'))
+    else if (rows.length === 0) body = error ? null : h('p', { role: 'status', style: S.note }, t('widget.empty'))
+    else if (groups.length === 0) body = h('p', { role: 'status', style: S.note }, t('widget.noMatch', { query: query.trim() }))
+    else body = h('div', { style: S.groups }, ...groups.map((group) => h(MissionGroup, { key: group.missionId, group, onOpen: actions.open, onDownload: actions.save, onNavigate: navigate })))
+
+    return h(
+      Tile,
+      { title: t('widget.title'), actions: head, className },
+      h(
+        'div',
+        { style: S.widget },
+        rows && rows.length ? h(SearchField, { value: query, onChange: setQuery }) : null,
+        error ? h('p', { role: 'alert', style: S.alert }, t('files.unavailable')) : null,
+        actions.failed ? h('p', { role: 'alert', style: S.alert }, t('files.downloadFailed', { name: actions.failed })) : null,
+        body,
+      ),
+      actions.windowElement,
+    )
+  }
+
+  // The open widgets reload once per burst of changes, whatever the missions.
+  const recentListeners = new Set()
+  const recentDebounce = createDebouncer(() => recentListeners.forEach((fn) => fn()))
 
   const stopLive = ctx.realtime?.subscribe
     ? ctx.realtime.subscribe(TOPIC, (payload) => {
         const id = payload && typeof payload.missionId === 'string' ? payload.missionId : null
-        if (id) debounce.schedule(id)
+        if (!id) return
+        debounce.schedule(id)
+        recentDebounce.schedule('recent')
       })
     : null
 
@@ -450,7 +587,7 @@ export function apply(ctx) {
     ctx.slots.register(
       {
         slot: 'cockpit.widget',
-        widget: { title: t('widget.title'), description: t('widget.description'), icon: ICON, frame: 'none', minHeight: 120 },
+        widget: { title: t('widget.title'), description: t('widget.description'), icon: ICON, frame: 'none', minHeight: 160 },
       },
       RecentFilesWidget,
     ),
@@ -476,6 +613,8 @@ export function apply(ctx) {
     disposers.forEach((d) => typeof d === 'function' && d())
     if (typeof stopLive === 'function') stopLive()
     debounce.cancel()
+    recentDebounce.cancel()
     changed.clear()
+    recentListeners.clear()
   }
 }
