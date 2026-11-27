@@ -6,5 +6,22 @@
   },
   "chat": {
     "files": "Fichiers ({count})"
+  },
+  "files": {
+    "title": "Fichiers de la conversation",
+    "download": "Télécharger {name}",
+    "downloadFailed": "Impossible de télécharger {name}.",
+    "unavailable": "Indisponible"
+  },
+  "status": {
+    "answered": "répondu",
+    "pending": "en attente",
+    "expired": "expiré",
+    "dismissed": "fermé"
+  },
+  "island": {
+    "title": "Document",
+    "loading": "Chargement…",
+    "gone": "Ce document n’est plus conservé."
   }
 }

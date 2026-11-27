@@ -150,21 +150,73 @@ export function mimeOf(ext) {
   return MIME[String(ext).toLowerCase()] ?? 'application/octet-stream'
 }
 
+/** A Timon document id: a UUID (Timon lower-cases it before reading). */
+const DOCUMENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isDocumentId(id) {
+  return typeof id === 'string' && DOCUMENT_ID.test(id)
+}
+
+/**
+ * `parseParams` of the `document` island content: a flat `{ id }` holding a
+ * document UUID, lower-cased; anything else is refused (null).
+ */
+export function parseDocumentParams(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return isDocumentId(raw.id) ? { id: raw.id.toLowerCase() } : null
+}
+
+/**
+ * Whether a pending document can no longer get its answer through: Timon only
+ * delivers an answer to an agent whose mission still runs (`agentStillListening`).
+ * Only an agent's document qualifies (a plugin's form gets its answer whatever
+ * the mission does); an unknown mission status says nothing.
+ */
+export function isExpired(doc, missionStatus) {
+  if (!doc || doc.status !== 'pending') return false
+  if (!doc.origin || doc.origin.kind !== 'agent') return false
+  return typeof missionStatus === 'string' && missionStatus !== '' && missionStatus !== 'running'
+}
+
+/**
+ * The badge of a row: `answered`, `pending`, `expired`, `dismissed`, or null
+ * for a document only shown (and any status Timon may add later).
+ */
+export function statusKey(row) {
+  if (!row) return null
+  if (row.status === 'pending') return row.expired ? 'expired' : 'pending'
+  return row.status === 'answered' || row.status === 'dismissed' ? row.status : null
+}
+
+/** Which icon a row draws: `md`, `html`, `data` (csv, json), `text` (txt) or `file`. */
+export function iconKindOf(ext) {
+  const e = String(ext ?? '').toLowerCase()
+  if (e === 'md' || e === 'markdown') return 'md'
+  if (e === 'html' || e === 'htm') return 'html'
+  if (e === 'csv' || e === 'json' || e === 'tsv') return 'data'
+  if (e === 'txt') return 'text'
+  return 'file'
+}
+
 /**
  * One row of `GET /documents`: the fields the browser half shows. `updated_at`
  * is the resolution time once answered or dismissed, else the creation time.
+ * `expired` needs the mission's status (`isExpired`).
  */
-export function documentRow(doc) {
+export function documentRow(doc, missionStatus) {
   const parsed = parseTitle(doc.title)
   const createdAt = Number.isFinite(doc.createdAt) ? doc.createdAt : null
   const resolvedAt = Number.isFinite(doc.resolvedAt) ? doc.resolvedAt : null
+  const origin = doc.origin && typeof doc.origin === 'object'
+    ? { kind: String(doc.origin.kind ?? ''), id: doc.origin.id == null ? null : String(doc.origin.id) }
+    : { kind: '', id: null }
+  const status = typeof doc.status === 'string' ? doc.status : 'shown'
   return {
     id: String(doc.id),
     title: typeof doc.title === 'string' ? doc.title : '',
-    status: typeof doc.status === 'string' ? doc.status : 'shown',
-    origin: doc.origin && typeof doc.origin === 'object'
-      ? { kind: String(doc.origin.kind ?? ''), id: doc.origin.id == null ? null : String(doc.origin.id) }
-      : { kind: '', id: null },
+    status,
+    expired: isExpired({ status, origin }, missionStatus),
+    origin,
     created_at: createdAt,
     updated_at: resolvedAt ?? createdAt,
     name: parsed.name,

@@ -11,13 +11,14 @@ test('lists the documents of a mission, newest first, in the documented shape', 
   const docs = res.body.documents
   assert.deepEqual(docs.map((d) => d.name), ['rapport.html', 'Pick a slot.html', 'supertest.md'])
   for (const d of docs) {
-    assert.deepEqual(Object.keys(d).sort(), ['created_at', 'ext', 'id', 'name', 'origin', 'status', 'title', 'updated_at'])
+    assert.deepEqual(Object.keys(d).sort(), ['created_at', 'expired', 'ext', 'id', 'name', 'origin', 'status', 'title', 'updated_at'])
   }
   const [rapport, slot, supertest] = docs
   assert.deepEqual(supertest, {
     id: '00000000-0000-4000-8000-000000000001',
     title: 'supertest.md — the plan of the end-to-end tests',
     status: 'shown',
+    expired: false,
     origin: { kind: 'agent', id: 'acme.coder' },
     created_at: 1000,
     updated_at: 1000,

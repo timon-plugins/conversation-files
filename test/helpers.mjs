@@ -38,6 +38,15 @@ export function createDocuments(all, missionRows, currentUser) {
         : all.filter((d) => visible(d.missionId))
       return [...rows].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit).map(view)
     },
+    // Like the facade's `get`: undefined for a non-string id, an unknown one, or
+    // one whose mission the caller does not see.
+    async get(id) {
+      this.calls.push({ get: id })
+      if (this.disabled) throw Object.assign(new Error('module @timon/ui-documents is disabled'), { code: 'module_disabled' })
+      if (typeof id !== 'string') return undefined
+      const doc = all.find((d) => d.id === id.toLowerCase())
+      return doc && visible(doc.missionId) ? view(doc) : undefined
+    },
   }
 }
 
@@ -123,9 +132,10 @@ export const BOB = { id: 'user-bob', email: 'bob@example.test', name: 'Bob' }
 /** Fixture missions with fictitious agents (never real names). */
 export function fixtureMissions() {
   return [
-    { id: 'm-a1', owner: ALICE.id, title: 'Write the test plan', agent_name: 'acme.coder' },
-    { id: 'm-a2', owner: ALICE.id, title: 'No files here', agent_name: 'acme.reviewer' },
-    { id: 'm-b1', owner: BOB.id, title: 'Bob work', agent_name: 'other.coder' },
+    { id: 'm-a1', owner: ALICE.id, title: 'Write the test plan', agent_name: 'acme.coder', status: 'running' },
+    { id: 'm-a2', owner: ALICE.id, title: 'No files here', agent_name: 'acme.reviewer', status: 'running' },
+    { id: 'm-a3', owner: ALICE.id, title: 'Asked and left', agent_name: 'acme.coder', status: 'completed' },
+    { id: 'm-b1', owner: BOB.id, title: 'Bob work', agent_name: 'other.coder', status: 'running' },
   ]
 }
 
@@ -139,6 +149,10 @@ export function fixtureDocuments() {
     { ...base, id: uuid(2), missionId: 'm-a1', missionTitle: 'Write the test plan', title: 'rapport — synthèse de la semaine', origin: { kind: 'agent', id: 'acme.coder' }, status: 'answered', expectsReply: true, resolvedBy: { kind: 'user', id: ALICE.id }, resolvedAt: 5_000, createdAt: 3_000, html: '<form></form>', owner: ALICE.id },
     { ...base, id: uuid(3), missionId: 'm-a1', missionTitle: 'Write the test plan', title: 'Pick a slot', origin: { kind: 'plugin', id: 'acme-forms' }, status: 'pending', expectsReply: true, createdAt: 2_000, html: '<form></form>', owner: ALICE.id },
     { ...base, id: uuid(4), missionId: 'm-b1', missionTitle: 'Bob work', title: 'secret-bob.md — not for Alice', origin: { kind: 'agent', id: 'other.coder' }, status: 'shown', createdAt: 4_000, html: '<p>BOB</p>', owner: BOB.id },
+    // An agent's question left pending on a mission that ended: expired.
+    { ...base, id: uuid(5), missionId: 'm-a3', missionTitle: 'Asked and left', title: 'choix.md — which option', origin: { kind: 'agent', id: 'acme.coder' }, status: 'pending', expectsReply: true, createdAt: 6_000, html: '<form></form>', owner: ALICE.id },
+    // A plugin's form pending on that same ended mission: not expired (the plugin gets the answer).
+    { ...base, id: uuid(6), missionId: 'm-a3', missionTitle: 'Asked and left', title: 'Plugin form', origin: { kind: 'plugin', id: 'acme-forms' }, status: 'pending', expectsReply: true, createdAt: 5_500, html: '<form></form>', owner: ALICE.id },
   ]
 }
 

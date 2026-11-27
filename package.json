@@ -24,12 +24,12 @@
   "timon": {
     "id": "conversation-files",
     "apiVersion": 15,
-    "kind": ["widget"],
+    "kind": ["widget", "island"],
     "label": "Conversation files",
     "description": "The files an agent showed in a conversation: list, open, download.",
     "permissions": ["ui-documents:read", "missions:read", "events:subscribe", "realtime:publish"],
     "client": {
-      "slots": ["cockpit.widget", "chat.message.action"]
+      "slots": ["cockpit.widget", "chat.message.action", "island.content"]
     }
   }
 }

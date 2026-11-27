@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Kit components are plain strings here, so the test renderer walks through them.
-const KIT = ['Tile', 'Button', 'MessageActionButton', 'AnchoredPopover', 'TooltipProvider', 'Tooltip', 'TooltipTrigger', 'TooltipContent']
+const KIT = ['Tile', 'Button', 'MessageActionButton', 'AnchoredPopover', 'TooltipProvider', 'Tooltip', 'TooltipTrigger', 'TooltipContent', 'Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle']
 
 const STUBS = {
   react: `
@@ -29,6 +29,7 @@ export const createTranslator = () => (key, values) => values ? key + JSON.strin
 export const formatRelativeTime = () => '3 min'
 export const useChatMessage = () => globalThis.__cfMessage ?? null
 export const openInIsland = () => true
+export const useIslandContent = () => globalThis.__cfIsland ?? { params: null, setTitle: () => {} }
 export const uiDocumentUrl = (id) => '/api/ui/ui-documents/' + id + '/document'`,
   '@timon/api': 'export default {}',
   '@timon/navigate': 'export const navigate = () => {}',
@@ -66,6 +67,7 @@ function runApply(mod, api = async () => ({ ok: true, status: 200, json: async (
   const calls = []
   const subscriptions = []
   const ctx = {
+    id: 'conversation-files',
     api,
     navigate: () => {},
     realtime: { subscribe: (topic, fn) => (subscriptions.push({ topic, fn }), () => {}) },
@@ -92,11 +94,18 @@ function render(node, seen = { hosts: new Set(), labels: new Set(), count: 0 }) 
 }
 
 for (const rel of ['lib/client.js', 'src/client.js']) {
-  test(`${rel} registers the widget and the chat button, and listens for changes`, async () => {
+  test(`${rel} registers the widget, the chat button and the island, and listens for changes`, async () => {
     const { calls, dispose, subscriptions } = runApply(await load(rel))
-    assert.deepEqual(calls.map((c) => c.entry.slot), ['cockpit.widget', 'chat.message.action'])
+    assert.deepEqual(calls.map((c) => c.entry.slot), ['cockpit.widget', 'chat.message.action', 'island.content'])
     for (const c of calls) assert.equal(typeof c.component, 'function')
     assert.equal(calls[0].entry.widget.title, 'widget.title')
+    const island = calls[2].entry
+    assert.equal(island.key, 'document')
+    assert.equal(island.island.title, 'island.title')
+    assert.equal(island.island.singletonBy, 'id')
+    assert.deepEqual(island.island.params, { id: { type: 'string', required: true, maxLength: 36, description: island.island.params.id.description } })
+    assert.equal(island.island.minWidth, 320)
+    assert.equal(island.island.minHeight, 240)
     assert.deepEqual(subscriptions.map((s) => s.topic), ['documents.changed'])
     assert.equal(typeof dispose, 'function')
     dispose()
@@ -118,7 +127,9 @@ for (const rel of ['lib/client.js', 'src/client.js']) {
       globalThis.__cfMessage = { role: 'agent', missionId: 'm1' }
       assert.equal(button(), null, 'nothing while the list is unknown or empty')
       const docs = [{ id: 'a', created_at: 2 }, { id: 'b', created_at: 1 }]
-      globalThis.__cfSeed = (init) => (init === null ? docs : init)
+      // Seeds the list only (the button's first state), not the window or the error.
+      let first = true
+      globalThis.__cfSeed = (init) => (init === null && first ? ((first = false), docs) : init)
       const seen = render({ type: button, props: {}, children: [] })
       assert.ok(seen.hosts.has('MessageActionButton'))
       assert.ok(seen.labels.has('chat.files{"count":2}'))
@@ -141,10 +152,12 @@ for (const rel of ['lib/client.js', 'src/client.js']) {
       for (const fn of globalThis.__cfEffects) fn()
       await new Promise((r) => setTimeout(r, 0))
       assert.deepEqual(asked, ['documents?mission=m-1'])
-      // A change on that mission reloads it; one on an unseen mission does not.
+      // A change on that mission reloads it (after the debounce); one on an unseen mission does not.
       subscriptions[0].fn({ missionId: 'm-1' })
       subscriptions[0].fn({ missionId: 'm-other' })
       await new Promise((r) => setTimeout(r, 0))
+      assert.deepEqual(asked, ['documents?mission=m-1'], 'nothing before the debounce')
+      await new Promise((r) => setTimeout(r, mod.DEBOUNCE_MS + 50))
       assert.deepEqual(asked, ['documents?mission=m-1', 'documents?mission=m-1'])
     } finally {
       delete globalThis.__cfMessage
