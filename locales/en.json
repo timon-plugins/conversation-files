@@ -1,0 +1,10 @@
+{
+  "widget": {
+    "title": "Recent files",
+    "description": "Files your agents showed in their conversations.",
+    "soon": "The list of recent files arrives in the next version."
+  },
+  "chat": {
+    "files": "Files ({count})"
+  }
+}
