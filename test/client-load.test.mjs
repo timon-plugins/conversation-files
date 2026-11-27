@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
 // Kit components are plain strings here, so the test renderer walks through them.
-const KIT = ['Tile', 'Button', 'MessageActionButton', 'AnchoredPopover', 'TooltipProvider', 'Tooltip', 'TooltipTrigger', 'TooltipContent', 'Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle']
+const KIT = ['Tile', 'Button', 'Input', 'MessageActionButton', 'AnchoredPopover', 'TooltipProvider', 'Tooltip', 'TooltipTrigger', 'TooltipContent', 'Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle']
 
 const STUBS = {
   react: `
@@ -111,11 +111,12 @@ for (const rel of ['lib/client.js', 'src/client.js']) {
     dispose()
   })
 
-  test(`${rel} renders the provisional widget`, async () => {
+  test(`${rel} renders the widget while it loads`, async () => {
     const { calls } = runApply(await load(rel))
     const seen = render({ type: calls[0].component, props: { handle: { type: 'span', props: {}, children: [] } }, children: [] })
     assert.ok(seen.hosts.has('Tile'))
     assert.ok(seen.labels.has('widget.title'))
+    assert.ok(seen.labels.has('widget.refresh'), 'a refresh button in the header')
   })
 
   test(`${rel} chat button: agent messages only, hidden without files, count otherwise`, async () => {
