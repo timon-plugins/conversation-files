@@ -31,6 +31,8 @@ test('every key the client reads exists in en.json; fr.json has no extra key', (
   const used = [...read('src/client.js').matchAll(/\bt\('([\w.]+)'/g)].map((m) => m[1])
   assert.ok(used.length > 0)
   for (const key of used) assert.ok(en.has(key), `missing en key ${key}`)
+  // The badge reads `status.${statusKey(row)}`.
+  for (const key of ['answered', 'pending', 'expired', 'dismissed']) assert.ok(en.has(`status.${key}`), `missing en key status.${key}`)
 })
 
 test('fr.json translates every key of en.json', () => {
@@ -42,8 +44,9 @@ test('manifest: id, API level, slots and the minimal permissions', () => {
   const pkg = json('package.json')
   assert.equal(pkg.timon.id, 'conversation-files')
   assert.equal(pkg.timon.apiVersion, 15)
-  assert.deepEqual(pkg.timon.kind, ['widget'])
-  assert.deepEqual(pkg.timon.client.slots, ['cockpit.widget', 'chat.message.action'])
+  assert.deepEqual(pkg.timon.kind, ['widget', 'island'])
+  // `island.content` is admitted exactly: a `.widget` slot does not grant it.
+  assert.deepEqual(pkg.timon.client.slots, ['cockpit.widget', 'chat.message.action', 'island.content'])
   assert.deepEqual(pkg.timon.permissions, ['ui-documents:read', 'missions:read', 'events:subscribe', 'realtime:publish'])
   // No storage, no write, nothing sensitive.
   for (const p of pkg.timon.permissions) assert.ok(!/^(storage:|skills:write|http:public|ui-documents:write|missions:transcript)/.test(p), p)

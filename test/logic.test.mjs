@@ -1,7 +1,7 @@
 // Pure helpers: title convention, safe file names, sort, embedded source, Timon's bootstrap.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { parseTitle, safeBase, safeFileName, sortDocuments, extractSource, stripBootstrap, downloadOf, documentRow, NAME_MAX } from '../src/logic.js'
+import { parseTitle, safeBase, safeFileName, sortDocuments, extractSource, stripBootstrap, downloadOf, documentRow, isExpired, statusKey, iconKindOf, isDocumentId, parseDocumentParams, NAME_MAX } from '../src/logic.js'
 
 test('`name.ext — description`: the file name, its extension and the description', () => {
   assert.deepEqual(parseTitle('supertest.md — the plan of the end-to-end tests'), {
@@ -110,6 +110,38 @@ test('downloadOf: without a source, the page without the bootstrap, as .html', (
 
 test('documentRow maps a Timon document view onto the route row', () => {
   const row = documentRow({ id: 'd', missionId: 'm', title: 'a.md — b', status: 'dismissed', origin: { kind: 'agent', id: 'acme.coder' }, createdAt: 10, resolvedAt: 20, html: 'never' })
-  assert.deepEqual(row, { id: 'd', title: 'a.md — b', status: 'dismissed', origin: { kind: 'agent', id: 'acme.coder' }, created_at: 10, updated_at: 20, name: 'a.md', ext: 'md' })
+  assert.deepEqual(row, { id: 'd', title: 'a.md — b', status: 'dismissed', expired: false, origin: { kind: 'agent', id: 'acme.coder' }, created_at: 10, updated_at: 20, name: 'a.md', ext: 'md' })
   assert.deepEqual(documentRow({ id: 1, title: 'x' }).origin, { kind: '', id: null })
+})
+
+test("isExpired: an agent's pending document whose mission no longer runs", () => {
+  const agent = { status: 'pending', origin: { kind: 'agent', id: 'a' } }
+  assert.equal(isExpired(agent, 'running'), false)
+  for (const s of ['completed', 'failed', 'terminated']) assert.equal(isExpired(agent, s), true, s)
+  assert.equal(isExpired(agent, undefined), false, 'an unknown status says nothing')
+  assert.equal(isExpired({ ...agent, status: 'answered' }, 'completed'), false)
+  assert.equal(isExpired({ ...agent, origin: { kind: 'plugin', id: 'p' } }, 'completed'), false, "a plugin's form still gets its answer")
+  assert.equal(isExpired(null, 'completed'), false)
+})
+
+test('statusKey: the badge of a row', () => {
+  assert.equal(statusKey({ status: 'shown' }), null)
+  assert.equal(statusKey({ status: 'answered' }), 'answered')
+  assert.equal(statusKey({ status: 'dismissed' }), 'dismissed')
+  assert.equal(statusKey({ status: 'pending', expired: false }), 'pending')
+  assert.equal(statusKey({ status: 'pending', expired: true }), 'expired')
+  assert.equal(statusKey({ status: 'something-new' }), null)
+})
+
+test('iconKindOf: md, html, csv/json, txt, other', () => {
+  assert.deepEqual(['md', 'HTML', 'htm', 'csv', 'json', 'txt', 'pdf', undefined].map(iconKindOf), ['md', 'html', 'html', 'data', 'data', 'text', 'file', 'file'])
+})
+
+test('isDocumentId / parseDocumentParams accept a UUID only', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  assert.equal(isDocumentId(id), true)
+  assert.equal(isDocumentId(id.toUpperCase()), true)
+  for (const bad of ['', 'x', `${id}0`, ` ${id}`, 42, null]) assert.equal(isDocumentId(bad), false, String(bad))
+  assert.deepEqual(parseDocumentParams({ id: id.toUpperCase(), extra: 1 }), { id })
+  assert.equal(parseDocumentParams([id]), null)
 })

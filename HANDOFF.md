@@ -82,11 +82,10 @@ installé (`/Applications/Timon.app/Contents/Resources/orchestrator/dist/…`) e
 | Traductions | `createTranslator({ en, fr })`, fichiers inlinés par le build | 15 (ICU) | /plugins/ui-kit |
 | Skill (phase C) | `skills:write` (**sensible**) → `ctx.skills.put(id, md)` ; l'attacher reste un geste de l'utilisateur | 10 | /plugins/agents |
 
-Manifeste actuel : `apiVersion: 15` (le plus bas qui couvre `chat.message.action` et `useChatMessage`),
-`kind: ["widget"]`, `client.slots: ["cockpit.widget", "chat.message.action"]`, permissions
+Manifeste actuel (depuis la phase B) : `apiVersion: 15` (le plus bas qui couvre `chat.message.action` et
+`useChatMessage`), `kind: ["widget", "island"]`, `client.slots: ["cockpit.widget", "chat.message.action",
+"island.content"]` (l'admission d'`island.content` est exacte : un slot `.widget` ne la donne pas), permissions
 `ui-documents:read`, `missions:read`, `events:subscribe`, `realtime:publish` (aucune sensible).
-**Phase B ajoute** `kind: ["widget", "island"]` et `"island.content"` aux slots (l'admission d'`island.content`
-est exacte : un slot `.widget` ne la donne pas). L'API reste 15.
 
 ---
 
@@ -191,14 +190,17 @@ les réglages du widget côté navigateur).
 
 | Méthode et chemin | Requête | Réponse |
 | --- | --- | --- |
-| `GET /documents` | `?mission=<id>&limit=n` (1–50, défaut 50) | `{ documents: [{ id, title, status, origin: { kind, id }, created_at, updated_at, name, ext }] }`, du plus récent au plus ancien |
+| `GET /documents` | `?mission=<id>&limit=n` (1–50, défaut 50) | `{ documents: [{ id, title, status, expired, origin: { kind, id }, created_at, updated_at, name, ext }] }`, du plus récent au plus ancien |
+| `GET /documents/:id` (phase B) | `id` = UUID (casse indifférente) | `{ document: { …même ligne…, mission_id, mission_title } }` ; 404 id non UUID (Timon n'est pas appelé), inconnu ou d'un autre compte |
 
 - `updated_at` = `resolvedAt` si répondu ou fermé, sinon `createdAt` (ms).
+- `expired` (D7, D14) : `status === 'pending'`, origine `agent`, et mission dont le `status` est connu et
+  différent de `running`.
 - `name`, `ext` : `parseTitle(title)` (§ 7). Sans extension : `.html`.
 - 401 sans compte (`unauthenticated`) ; 400 mission absente ou mal formée, `limit` invalide
   (`invalid_request`) ; 404 mission invisible ou inconnue (`not_found`) ; 503 documents désactivés
   (`module_disabled`) ; 500 générique, journalisé. Corps d'erreur `{ error: <phrase anglaise>, code }`.
-- Phase B ajoute `GET /documents/:id` (§ 9), phase C `GET /recent` (§ 10).
+- Phase C ajoute `GET /recent` (§ 10).
 
 ## 7. Convention de titre et nom de fichier (fonctions pures, `src/logic.js`)
 
@@ -245,7 +247,7 @@ les réglages du widget côté navigateur).
 
 ---
 
-## 9. Phase B — bouton « Fichiers » et ouverture/téléchargement (à exécuter)
+## 9. Phase B — bouton « Fichiers » et ouverture/téléchargement (faite le 2026-11-27, voir Progression et D14–D20)
 
 Modèle : Sonnet suffit (tout est cadré ici) ; un comportement de Timon inexpliqué → échec « à relancer sur
 Opus ».
@@ -346,7 +348,38 @@ Modèle : Sonnet.
     3010/3110 ; ne lance jamais de daemon).
   - **Non fait** : `timon plugin check` (§ 4.7, bac à sable) ; aucun rendu dans un vrai navigateur.
   - Commits non signés (`gpg: … Pas d'agent en cours d'exécution`) : `-c commit.gpgsign=false`.
-  - Reste : phases B et C.
+- **Phase B (faite, 2026-11-27, branche `timon/task/4403e811-…`, commit `430cb67` + ce commit de doc, non signés : GPG
+  indisponible dans le bac à sable, `-c commit.gpgsign=false`)** :
+  - Manifeste : `kind: ["widget", "island"]`, slot `island.content` ; API 15, permissions inchangées.
+  - Route `GET /documents/:id` et champ `expired` sur les deux routes (`lib/routes.js`, `src/logic.js` :
+    `isExpired`, `statusKey`, `iconKindOf`, `isDocumentId`, `parseDocumentParams`).
+  - `src/client.js` : bouton `MessageActionButton` « Fichiers (N) » (agent seulement, masqué à 0,
+    `pressed` quand ouvert) ; `AnchoredPopover` 240 × 360, `below`, `sheet`, une ligne-bouton par document
+    (icône selon l'extension, nom en ellipsis avec le titre complet en `title`, heure relative, badge de statut)
+    et un bouton « Télécharger <nom> » ; rechargement de la liste à l'ouverture ; « Indisponible » si la
+    requête échoue (la liste précédente reste) ; îlot `conversation-files:document` (`DocumentIsland` →
+    `DocumentView` : en-tête nom, statut, Télécharger, puis l'iframe) ; repli `Dialog` ouvert au tick suivant
+    la fermeture du popover, hors de lui ; téléchargement `fetch` → `downloadOf` → `Blob` → lien temporaire
+    (révoqué 10 s après) ; anti-rebond 150 ms par mission sur `documents.changed`, qui rafraîchit aussi le
+    statut d'un îlot ouvert.
+  - Bug trouvé en écrivant la phase (test de régression daté) : N boutons montés ensemble faisaient 2
+    requêtes ; `load` (rejoint la requête en cours) est séparé de `refresh` (en relance une après).
+  - Locales : `files.*`, `status.*`, `island.*` en anglais et en français.
+  - Tests : **90/90 verts** (`npm test`) : `test/document-route.test.mjs` (forme, 404 autre compte, id
+    malformé sans appel à Timon, 401, 503, `expired` sur les vrais statuts `running`/`completed`/`failed`/
+    `terminated`), `test/files-ui.test.mjs` sur un double React à état (`test/ui-runtime.mjs`, repris de
+    mission-tags) : bouton absent sous un message utilisateur / à 0, `Fichiers (2)`, popover (props, une ligne
+    et un Télécharger par document, labels aria), **aucun composant à portail sous l'AnchoredPopover** (dans
+    chaque état), îlot à `edge: 'right'`, repli fenêtre hors du popover, iframe `sandbox ===
+    'allow-scripts allow-forms'`, `src = uiDocumentUrl(id)`, ni `srcdoc` ni `dangerouslySetInnerHTML`,
+    interdits absents du code (`allow-same-origin`, `innerHTML`, `DOMParser`…), `parseParams`, téléchargement
+    (`supertest.md` = source markdown, `rapport.html` sans bootstrap, contenu lu dans le Blob), aucun HTML
+    téléchargé dans l'arbre, compteur en direct avec anti-rebond ; logique pure.
+  - **Non vérifié** : aucun rendu dans un vrai navigateur (pas d'instance de dev lancée depuis une mission) :
+    apparence du popover et de l'îlot, thème sombre, `DialogContent` dimensionné par `style`, retrait du
+    bootstrap sur une vraie réponse de Timon, retour `false` d'`openInIsland` en vue étroite. Tout est dans
+    la recette RB. `timon plugin check` toujours non lancé (§ 4.7).
+  - Reste : phase C.
 
 ## Journal des décisions
 
@@ -384,6 +417,30 @@ Modèle : Sonnet.
   `realtime` (4) sont dessous. `useWidgetCount` (19) exclu tant qu'on reste à 15.
 - **D13 — 2026-11-27, phase A — `lib/logic.js` généré** par le build depuis `src/logic.js` (seul `lib/` est
   livré) ; un test échoue s'il est périmé, comme `lib/client.js`.
+- **D14 — 2026-11-27, phase B — statuts de mission réels et « expiré ».** Relevé dans Timon : un
+  `missions.status` vaut `running`, `completed`, `failed` ou `terminated` ; Timon ne livre une réponse
+  tardive que si la mission est `running` (`late-delivery.ts`, `agentStillListening`). Donc « expiré » =
+  `pending` + origine `agent` + statut connu ≠ `running`. Un formulaire d'un **plugin** n'expire pas (le
+  plugin reçoit la réponse quoi qu'il arrive à la mission) ; un statut absent ne dit rien (pas expiré).
+  La tâche close d'une mission encore `running` n'est pas vue (approximation de D7 conservée).
+- **D15 — 2026-11-27, phase B — `GET /documents/:id` relit la mission.** `ctx.ui.documents.get` borne déjà
+  par l'appelant ; la mission est relue pour son statut (`expired`) et sert de seconde barrière (404 si elle
+  n'est pas visible). Un id non UUID répond 404 sans appeler Timon (pas 400 : l'îlot traite les deux comme
+  « document plus conservé »).
+- **D16 — 2026-11-27, phase B — repli fenêtre au tick suivant.** `openInIsland` renvoie `false` → le
+  popover se ferme, puis `setTimeout(0)` ouvre le `Dialog` (rendu à côté du bouton, jamais dans le popover).
+  Le `Dialog` reste monté tant qu'il est ouvert, même si la liste se vide entre-temps.
+- **D17 — 2026-11-27, phase B — `pressed` sans `aria-expanded`.** `MessageActionButton` ne transmet que
+  `label`, `onClick`, `pressed` (→ `aria-pressed`), `active` (code de Timon, `message-actions.tsx`) : l'état
+  ouvert est dit par `aria-pressed`. Pas d'enveloppe maison autour du bouton pour garder l'aspect de Timon.
+- **D18 — 2026-11-27, phase B — `load` / `refresh`.** Le montage rejoint une requête en cours (`load`) ;
+  un signal ou l'ouverture du popover (`refresh`) en relance une après, car le changement signalé peut être
+  postérieur à la réponse en cours. L'ouverture du popover recharge toujours la liste (statuts frais).
+- **D19 — 2026-11-27, phase B — téléchargement : lien révoqué après 10 s.** Révoquer l'URL du Blob tout de
+  suite après `click()` peut annuler le téléchargement dans certains navigateurs. Le texte ne passe jamais
+  par le DOM : `Blob` → `URL.createObjectURL` → `<a download>` caché, retiré aussitôt.
+- **D20 — 2026-11-27, phase B — l'îlot ne recharge pas l'iframe sur `documents.changed`.** Il relit la
+  ligne (statut, badge) ; le HTML d'un document ne change pas après sa création.
 
 ## Cahier de recette
 
@@ -426,6 +483,76 @@ bootstrap ; le client se charge et rend ses deux emplacements ; le script de dev
   `name: "rapport.html"`. Un id inventé → 404.
 - **RA5. Widget.** Cockpit → ajouter la carte « Fichiers récents » → elle dit que la liste arrive dans la
   prochaine version. Interface en français : textes en français.
+
+### Phase B — ce que les tests automatiques prouvent déjà (pas à refaire à la main)
+`GET /documents/:id` (forme, casse de l'id, 404 autre compte / inconnu / malformé, 401, 503) ; `expired`
+selon les vrais statuts de mission et jamais pour un formulaire de plugin ; le bouton absent sous vos messages
+et à 0 document, « Fichiers (2) » à 2, une seule requête par mission ; le popover (largeur, hauteur, placement,
+`sheet`, libellé, une ligne et un « Télécharger <nom> » par document, infobulles par `title`, badge) ;
+**aucun composant à portail sous le popover** ; ouverture en îlot à droite ; repli fenêtre hors du popover ;
+l'iframe `sandbox="allow-scripts allow-forms"` sur `uiDocumentUrl(id)`, sans `srcdoc` ni
+`dangerouslySetInnerHTML` ; `parseParams` refuse ce qui n'est pas un UUID ; le fichier téléchargé
+(`supertest.md` = la source markdown, `rapport.html` sans le bootstrap) ; anti-rebond du compteur. Ce que les
+doublures ne savent pas dire : le rendu réel, le comportement de Timon autour (portails, îlots, vue étroite).
+
+### Phase B — à vérifier à la main
+Prérequis communs ci-dessus (instance de dev lancée, conversation avec `supertest.md — plan de test` et
+`rapport — synthèse`).
+- **RB1. Mettre à jour le plugin.** Après le merge, depuis `~/Workspace/timon-plugins/conversation-files` :
+  `export PATH="$HOME/.asdf/shims:$PATH"` puis `sh scripts/dev-install.sh`.
+  1. La feuille d'installation liste les **mêmes quatre permissions** qu'en phase A, aucune sensible, et le
+     type `island` en plus de `widget`. (Si `plugin add` répond que le plugin est déjà installé : arrêter
+     l'instance de dev par Ctrl-C, la relancer avec `dev-instance.sh start`, recharger la page.)
+  2. `sh scripts/dev-install.sh check` → seulement `unsigned` (et `npm-missing` si npm manque), « 0 error(s) ».
+- **RB2. Bouton.** Ouvrir la conversation des prérequis (http://127.0.0.1:3220).
+  1. Sous chaque message **de l'agent** : une icône fichier ; au survol, l'infobulle « Fichiers (2) ».
+  2. Sous vos messages : rien. Dans une conversation sans document : rien.
+- **RB3. Popover.** Cliquer l'icône.
+  1. Un panneau de 240 px s'ouvre sous le bouton, titré pour les lecteurs d'écran « Fichiers de la
+     conversation » ; le bouton reste enfoncé.
+  2. Deux lignes, la plus récente en haut : `rapport.html` (icône `</>`) puis `supertest.md` (icône M↓),
+     chacune avec « il y a N min » ; survol d'un nom → titre complet en infobulle native.
+  3. À droite de chaque ligne, une flèche ; son infobulle dit « Télécharger supertest.md ».
+  4. Échap ferme le panneau et rend le focus au bouton ; un clic à côté le ferme aussi ; un second clic sur
+     le bouton le ferme.
+- **RB4. Îlot.** Rouvrir le panneau, cliquer `supertest.md`.
+  1. Le panneau se ferme ; un îlot s'ouvre à droite, onglet nommé « supertest.md » ; en-tête : icône, nom,
+     flèche Télécharger ; dessous, l'aperçu du document qui remplit l'îlot et défile.
+  2. Cliquer à nouveau `supertest.md` dans le panneau → le même onglet est réactivé (pas de doublon).
+  3. Outils de développement → l'élément `iframe` porte `sandbox="allow-scripts allow-forms"` et
+     `src="/api/ui/ui-documents/<id>/document"`, sans `srcdoc`. La console n'a aucune erreur du plugin.
+- **RB5. Télécharger `.md`.** Dans le panneau, flèche de `supertest.md` → un fichier **`supertest.md`** arrive
+  dans Téléchargements ; il contient le markdown brut de `<script type="text/markdown" id="source">`, pas de
+  HTML.
+- **RB6. Télécharger `.html`.** Flèche de `rapport.html` (dans le panneau, ou dans l'en-tête de son îlot) →
+  **`rapport.html`** ; ouvert dans un éditeur, il commence par le HTML de l'agent : **aucun**
+  `<script>(function () {` contenant `timon-document` en tête. (S'il y est encore, Timon a changé son
+  bootstrap : le noter, D10.)
+- **RB7. Compteur en direct.** Conversation ouverte, demander à l'agent un troisième document titré
+  `donnees.csv — export` → sans recharger, l'infobulle passe à « Fichiers (3) » en moins d'une seconde ; le
+  panneau rouvert montre `donnees.csv` avec l'icône tableau en premier.
+- **RB8. Statuts.** Demander à l'agent un document avec `reply: true` (un formulaire) titré
+  `choix — option` : badge « en attente ». Répondre dans la carte du chat → badge « répondu ». Un second
+  formulaire, puis arrêter la mission (bouton Stop) sans répondre → badge « expiré ». Un formulaire fermé par
+  sa croix → « fermé ». L'îlot d'un document ouvert suit le badge sans recharger.
+- **RB9. Thème sombre.** Réglages → Apparence → sombre : panneau, badges, en-tête d'îlot lisibles, aucun
+  fond blanc autour de l'iframe hors du document lui-même.
+- **RB10. Clavier.** Tab jusqu'à l'icône « Fichiers (2) », Entrée → le panneau s'ouvre ; Tab parcourt :
+  ligne `rapport.html`, sa flèche, ligne `supertest.md`, sa flèche ; Entrée ou Espace sur une ligne ouvre
+  l'îlot ; sur une flèche, télécharge ; Échap ferme.
+- **RB11. Vue étroite → fenêtre.** Fenêtre du navigateur réduite à moins de 640 px de large (ou outils de
+  développement en mode mobile), recharger : l'icône ouvre le panneau en **feuille en bas de l'écran** ;
+  cliquer une ligne. Attendu : Timon ouvre un onglet (vue étroite) ; si Timon refuse (`openInIsland` →
+  `false`, par ex. 32 onglets déjà ouverts), le panneau se ferme et une **fenêtre** s'ouvre au centre avec le
+  nom du fichier, la flèche Télécharger et le document ; Échap ou la croix la ferme. Pour forcer le refus :
+  ouvrir des îlots jusqu'à la limite (8 îlots / 12 onglets par îlot), puis cliquer une ligne.
+- **RB12. Document disparu.** Dans l'îlot d'un document, remplacer l'id de l'URL n'est pas possible : à la
+  place, ouvrir
+  `http://127.0.0.1:3220/api/plugins/conversation-files/documents/00000000-0000-4000-8000-000000000000`
+  → 404 `not_found` ; et un îlot gardé d'une mission supprimée affiche « Ce document n'est plus conservé. »
+  (facultatif : supprimer une conversation qui a un îlot ouvert, recharger la page).
+- **RB13. Langue.** Interface en anglais : « Files (2) », « Conversation files », « Download supertest.md »,
+  « pending / answered / expired / closed », « This document is no longer kept. ».
 
 ## Brief d'une tâche de phase
 
