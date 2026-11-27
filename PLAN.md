@@ -1,5 +1,10 @@
 # Plugin `conversation-files` — plan
 
+> **Historique.** Depuis le 2026-11-27, [HANDOFF.md](HANDOFF.md) fait foi : la v0.1 se fait sans
+> modification du cœur de Timon (le hook `useChatMission()` ci-dessous est reporté), la conversation
+> vient de l'emplacement `chat.message.action`, et les phases sont A, B, C. Ce fichier garde la
+> conception de la phase 1 (2026-11-26).
+
 > Écrit provisoirement dans `e-core/tmp/` (gitignoré) : la mission n'avait pas le droit d'écrire dans
 > `~/Workspace/timon-plugins`. Destination prévue : `~/Workspace/timon-plugins/conversation-files/PLAN.md`.
 
